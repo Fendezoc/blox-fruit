@@ -1,7 +1,3 @@
-print("Welcome to Real")
-print("Welcome to Real")
-
-
 if
 	(function()
 		if typeof(game) ~= "Instance" then
