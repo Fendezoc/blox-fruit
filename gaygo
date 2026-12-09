@@ -258,12 +258,20 @@ function Adapter.CreateWindow(cfg)
 	Gui.Parent = safeParent()
 	Window.Gui = Gui
 
+	-- Tự điều chỉnh kích thước theo màn hình: điện thoại dùng tỉ lệ, máy tính giữ kích thước lớn.
+	local camera = workspace.CurrentCamera
+	local viewportSize = camera and camera.ViewportSize or Vector2.new(1920, 1080)
+	local isSmallScreen = viewportSize.X < 700 or viewportSize.Y < 500
+	local responsiveWindowSize = isSmallScreen
+		and UDim2.fromScale(0.94, 0.82)
+		or UDim2.fromOffset(800, 650)
+
 	local win = WindUI:CreateWindow({
 		Title = cfg.Title or "BOMB HUB",
 		Author = cfg.SubTitle or cfg.About,
 		Icon = "bomb",
 		Folder = "NightHub",
-		Size = UDim2.fromOffset(620, 460),
+		Size = responsiveWindowSize,
 		Theme = "Crimson",
 		Transparent = true,
 		Resizable = true,
