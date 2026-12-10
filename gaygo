@@ -258,20 +258,12 @@ function Adapter.CreateWindow(cfg)
 	Gui.Parent = safeParent()
 	Window.Gui = Gui
 
-	-- Tự điều chỉnh kích thước theo màn hình: điện thoại dùng tỉ lệ, máy tính giữ kích thước lớn.
-	local camera = workspace.CurrentCamera
-	local viewportSize = camera and camera.ViewportSize or Vector2.new(1920, 1080)
-	local isSmallScreen = viewportSize.X < 700 or viewportSize.Y < 500
-	local responsiveWindowSize = isSmallScreen
-		and UDim2.fromScale(0.94, 0.82)
-		or UDim2.fromOffset(800, 650)
-
 	local win = WindUI:CreateWindow({
 		Title = cfg.Title or "BOMB HUB",
 		Author = cfg.SubTitle or cfg.About,
 		Icon = "bomb",
 		Folder = "NightHub",
-		Size = responsiveWindowSize,
+		Size = UDim2.fromOffset(620, 460),
 		Theme = "Crimson",
 		Transparent = true,
 		Resizable = true,
@@ -4413,19 +4405,15 @@ return Adapter
 							local flag5
 
 							if humanoid.Health == v.Health then
-								if now - BossTracker.CollectAt < 1 then
-									v.Health = humanoid.Health
+								if now - BossTracker.CollectAt < 1 or BossTracker.Center
+									or (root.Position - cFrame.Position).Magnitude > 12
+								then
+									-- Still gathering or moving into place: refresh the stall timer.
 									v.ChangedAt = now
-									flag5 = now - v.ChangedAt > 4
-								elseif BossTracker.Center then
-									v.Health = humanoid.Health
-									v.ChangedAt = now
-									flag5 = now - v.ChangedAt > 4
-								elseif (root.Position - cFrame.Position).Magnitude > 12 then
-									v.Health = humanoid.Health
-									v.ChangedAt = now
-									flag5 = now - v.ChangedAt > 4
+									flag5 = false
 								else
+									-- Check the old timestamp before changing it; the previous
+									-- order made this timeout impossible to reach.
 									flag5 = now - v.ChangedAt > 4
 								end
 							else
@@ -28895,10 +28883,9 @@ return Adapter
 									break
 								end
 
-								if not fn34(arg2, v27, arg.Token, arg.Log, arg3 or "Target") then
-									arg.Log("Go To " .. (arg3 or fn2(arg2)))
-									fn30(arg2, { Height = 0 })
-								end
+								-- Always use Tween for normal travel; do not start a boat route.
+								arg.Log("Tween To " .. (arg3 or fn2(arg2)))
+								fn30(arg2, { Height = 0 })
 							end
 
 							task.wait(0.1)
@@ -44574,50 +44561,31 @@ return Adapter
 				end
 			end
 
-			FruitRaid.KillAura = function(arg)
-				if not isnetworkowner then
+			FruitRaid.KillAura = function(raidPosition)
+				local localPlayer = Players.LocalPlayer
+				if not localPlayer or typeof(raidPosition) ~= "Vector3" then
 					return false
 				end
 
-				pcall(sethiddenproperty, Players.LocalPlayer, "MaxSimulationRadius", math.huge)
-				pcall(sethiddenproperty, Players.LocalPlayer, "SimulationRadius", math.huge)
-				local flag3 = false
-				local children, v, v16 = v4.Enemies:GetChildren()
+				pcall(sethiddenproperty, localPlayer, "SimulationRadius", math.huge)
+				local killedRaidEnemy = false
+				local raidEnemies = v4.Enemies:GetChildren()
 
-				for _, v19 in children, v, v16 do
-					local humanoid = v19:FindFirstChildOfClass("Humanoid")
-					local humanoidRootPart = v19:FindFirstChild("HumanoidRootPart")
+				for _, raidEnemy in ipairs(raidEnemies) do
+					local enemyHumanoid = raidEnemy:FindFirstChildOfClass("Humanoid")
+					local enemyRoot = raidEnemy:FindFirstChild("HumanoidRootPart")
 
-					if humanoid then
-						local v20 = flag3
-
-						local v24 = humanoid
-						local v25 = v20
-						local v26 = humanoidRootPart
-
-						if v26 then
-							if v24.Health > 0 then
-								if (v26.Position - arg).Magnitude < 700 then
-									if isnetworkowner(v26) then
-										v24.Health = 0
-										pcall(v24.ChangeState, v24, Enum.HumanoidStateType.Dead)
-										flag3 = true
-									else
-										flag3 = v25
-									end
-								else
-									flag3 = v25
-								end
-							else
-								flag3 = v25
-							end
-						else
-							flag3 = v25
+					if enemyHumanoid and enemyRoot and enemyHumanoid.Health > 0 then
+						if (enemyRoot.Position - raidPosition).Magnitude <= 100 then
+							enemyHumanoid.Health = 0
+							enemyRoot.CanCollide = false
+							 raidEnemy:BreakJoints()
+							killedRaidEnemy = true
 						end
 					end
 				end
 
-				return flag3
+				return killedRaidEnemy
 			end
 
 			FruitRaid.Clear = function(arg)
@@ -47712,15 +47680,14 @@ return Adapter
 						end
 
 						local skipped = BerryAndChest.Skipped
-						local n2
 
-						if v24:GetAttribute("IsDisabled") then
-							n2 = nil
+						if v24:GetAttribute("IsDisabled") or not v24:IsDescendantOf(workspace) then
+							skipped[v24] = nil
 						else
-							n2 = os.clock() + 120
+							-- Touch did not collect this chest; retry it shortly instead of
+							-- ignoring it for two minutes and appearing to stop.
+							skipped[v24] = os.clock() + 5
 						end
-
-						skipped[v24] = n2
 						return
 					end
 
@@ -48145,8 +48112,7 @@ return Adapter
 					Desc = "Collect chests, stop on a legendary item",
 					Run = BerryAndChest.Chest,
 					Ready = AutoReady.ChestReady,
-					Slice = 60,
-					Rest = 120,
+					Park = 1,
 				}
 
 				local tbl49 = {
@@ -52724,7 +52690,17 @@ return Adapter
 				Max = 500,
 				Step = 10,
 				Default = 350,
-				Callback = nightZHub.Set(tbl8, "TweenSpeed"),
+				Callback = function(speed)
+					tbl8.TweenSpeed = speed
+					if speed > 200 then
+						if not tbl8.HunterCapeNoticeShown then
+							tbl8.HunterCapeNoticeShown = true
+							nightZHub.Notify("Tween Speed", "Hãy mặc Hunter Cape để bay ổn định.")
+						end
+					else
+						tbl8.HunterCapeNoticeShown = false
+					end
+				end,
 			})
 
 			nightZHub.Add(v25, "Slider", {
@@ -65957,7 +65933,7 @@ return Adapter
 				Fov = 200,
 				Mode = "FOV",
 				MaxDistance = 1000,
-				AuraRange = 25,
+				AuraRange = 100,
 				ShotSpeed = 400,
 				MaxLead = 0.7,
 				MaxSpeed = 250,
@@ -66946,76 +66922,31 @@ return Adapter
 					end
 				end
 
-				local tbl34 = {}
-				local players, v26, v27 = Players5:GetPlayers()
+				-- Kill Aura: scan nearby NPCs instead of player characters.
+				local enemiesFolder = workspace:FindFirstChild("Enemies")
+				if not enemiesFolder then
+					return 0.3
+				end
 
-				for _, v30 in players, v26, v27 do
-					local v31, v32 = PvpTarget.Foe(v30)
+				if type(sethiddenproperty) == "function" then
+					pcall(sethiddenproperty, game:GetService("Players").LocalPlayer, "SimulationRadius", math.huge)
+				end
 
-					if v31 then
-						local v33 = v24
+				for _, enemy in ipairs(enemiesFolder:GetChildren()) do
+					local enemyHumanoid = enemy:FindFirstChildOfClass("Humanoid")
+					local enemyRoot = enemy:FindFirstChild("HumanoidRootPart")
 
-						local v37 = v25
-						local v38 = tbl34
-						local v39 = v31
-						local v40 = v33
-						local v41 = v32
-
-						if (v41.Position - v40.Position).Magnitude <= PvpConfig.AuraRange then
-							local v46 = v37
-							local v47 = v38
-							v24 = v40
-							v25 = v46
-							table.insert(v47, v39)
-							tbl34 = v47
-						else
-							local v46 = v37
-							local v47 = v38
-							v24 = v40
-							v25 = v46
-							tbl34 = v47
+					if enemyHumanoid and enemyRoot and enemyHumanoid.Health > 0 then
+						local distance = (enemyRoot.Position - v21.Position).Magnitude
+						if distance <= PvpConfig.AuraRange then
+							enemyHumanoid.Health = 0
+							enemyRoot.CanCollide = false
+							enemy:BreakJoints()
 						end
 					end
 				end
 
-				local v30 = v25
-				local v31 = tbl34
-				if #v31 == 0 then
-					return 0.15
-				end
-
-				if not fn7(fn17()) then
-					return 0.3
-				end
-
-				local v32 = fn18
-				local v33 = nightZHub.GetCombat()
-				local v34, v35, v36, v37
-
-				if v30 then
-					if table.find(v31, v30) then
-						local v38 = v31
-						local v39 = v30
-						v34 = v32
-						v35 = v33
-						v36 = v38
-						v37 = v39
-					else
-						local v38 = v31
-						v34 = v32
-						v35 = v33
-						v36 = v38
-						v37 = v36[1]
-					end
-				else
-					local v38 = v31
-					v34 = v32
-					v35 = v33
-					v36 = v38
-					v37 = v36[1]
-				end
-
-				return v34(v35, v37, v36)
+				return 0.1
 			end
 
 			PvpCombat.Stick = function()
@@ -67392,7 +67323,7 @@ return Adapter
 			})
 
 			nightZHub.Toggles(v19, PvpConfig.On, nil, {
-				{ "Kill Aura", "Kill Aura", "Hits players close to you", Flag = "ZPvAura" },
+				{ "Kill Aura", "Kill Aura", "Instantly defeats nearby NPCs", Flag = "ZPvAura" },
 				{
 					"Auto Skills",
 					"Tự Dùng Chiêu",
@@ -67402,13 +67333,13 @@ return Adapter
 			})
 
 			nightZHub.Add(v19, "Slider", {
-				Name = "Aura Range",
-				Vietnamese = "Tầm Kill Aura",
+				Name = "Kill Aura Range",
+				Vietnamese = "Phạm Vi Kill Aura",
 				Flag = "ZPvAuraRange",
 				Min = 5,
-				Max = 60,
-				Step = 1,
-				Default = 25,
+				Max = 500,
+				Step = 5,
+				Default = 100,
 				Callback = nightZHub.Set(PvpConfig, "AuraRange"),
 			})
 
